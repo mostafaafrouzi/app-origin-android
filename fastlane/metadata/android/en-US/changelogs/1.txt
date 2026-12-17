@@ -1,0 +1,1 @@
+Initial stable release of AppOrigin with install source detection, Android 14+ Update Ownership inspection, and offline CSV/JSON export.
