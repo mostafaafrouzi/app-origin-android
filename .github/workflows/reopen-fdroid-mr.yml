@@ -1,0 +1,73 @@
+name: Reopen F-Droid MR After 6 Months
+
+on:
+  schedule:
+    # Runs on March 14 at 08:00 UTC (23 Esfand, after 6-month maintenance period completes on 2027-03-13)
+    - cron: '0 8 14 3 *'
+  workflow_dispatch:
+
+jobs:
+  reopen-mr:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Reopen F-Droid Merge Request #57866
+        env:
+          GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+          import urllib.error
+          import urllib.request
+          from datetime import datetime, timezone
+
+          token = os.environ.get("GITLAB_TOKEN", "").strip()
+          if not token:
+              print("ERROR: GITLAB_TOKEN secret is not configured in GitHub repository secrets.")
+              sys.exit(1)
+
+          now = datetime.now(timezone.utc)
+          if os.environ.get("EVENT_NAME") == "schedule" and now < datetime(2027, 3, 13, tzinfo=timezone.utc):
+              print(f"Skipping scheduled run before 2027-03-13 (now={now.isoformat()}).")
+              sys.exit(0)
+
+          headers = {
+              "PRIVATE-TOKEN": token,
+              "Content-Type": "application/json",
+              "User-Agent": "AppOrigin-FDroid-Scheduler/1.0",
+          }
+          mr_url = "https://gitlab.com/api/v4/projects/36528/merge_requests/57866"
+
+          def api_req(url, method="GET", data=None):
+              body = json.dumps(data).encode("utf-8") if data is not None else None
+              req = urllib.request.Request(url, data=body, headers=headers, method=method)
+              with urllib.request.urlopen(req, timeout=30) as resp:
+                  return resp.status, json.loads(resp.read().decode("utf-8"))
+
+          _, mr = api_req(mr_url)
+          state = mr.get("state")
+          print(f"Current MR #57866 state: {state}")
+          if state in ("opened", "merged"):
+              print("MR is already opened or merged. Nothing to do.")
+              sys.exit(0)
+
+          status, updated = api_req(mr_url, method="PUT", data={"state_event": "reopen"})
+          print(f"Reopen response ({status}): state={updated.get('state')}")
+
+          comment = (
+              "Hi @linsui @licaon-kter,\n\n"
+              "AppOrigin has now completed more than 6 months of public maintenance "
+              "(initial public repository commit on 2026-09-13). "
+              "I have reopened this Merge Request for review.\n\n"
+              "Summary of updates already applied and verified in the green pipeline:\n"
+              "- Updated to `v1.0.1` (`versionCode: 2`) with R8 code & resource shrinking enabled.\n"
+              "- Enabled Reproducible Builds (`Binaries:` + `AllowedAPKSigningKeys:`) with `dependenciesInfo` and `vcsInfo` disabled.\n"
+              "- Updated category to `App Manager` per the updated template guidelines.\n"
+              "- Updated the MR description to follow the current New App inclusion template and explained the `QUERY_ALL_PACKAGES` permission report.\n\n"
+              "Thank you for your time and review!"
+          )
+          c_status, _ = api_req(f"{mr_url}/notes", method="POST", data={"body": comment})
+          print(f"Comment posted ({c_status}).")
+          PY
